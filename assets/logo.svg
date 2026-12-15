@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <rect x="14" y="14" width="100" height="100" rx="24" fill="#111827" stroke="#3B82F6" stroke-width="5"/>
+  <!-- Left Node: Antigravity Brain -->
+  <circle cx="44" cy="50" r="13" fill="#8B5CF6"/>
+  <path d="M39 50L43 54L50 46" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Right Node: Codex Worker -->
+  <rect x="71" y="37" width="26" height="26" rx="7" fill="#10B981"/>
+  <path d="M79 46L84 50L79 54M86 54H91" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Dual-track Flow Arrows -->
+  <path d="M58 45H70" stroke="#60A5FA" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M70 55H58" stroke="#34D399" stroke-width="3.2" stroke-linecap="round"/>
+  <!-- Git Worktree Merge & Clean Bar -->
+  <path d="M36 84H92" stroke="#374151" stroke-width="6" stroke-linecap="round"/>
+  <path d="M36 84H76" stroke="#10B981" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="88" cy="84" r="6" fill="#3B82F6"/>
+</svg>

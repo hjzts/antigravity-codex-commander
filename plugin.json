@@ -1,0 +1,18 @@
+{
+  "name": "codex-commander",
+  "displayName": "Codex Commander",
+  "version": "1.0.0",
+  "author": {
+    "name": "hugo",
+    "url": "https://github.com/hjzts"
+  },
+  "homepage": "https://github.com/hjzts/antigravity-codex-commander",
+  "repository": "https://github.com/hjzts/antigravity-codex-commander",
+  "description": "Dual-brain Antigravity × OpenAI Codex orchestrator with Aux Pane Control Tower UI, smart Git worktree isolation, automated QA retry loops, adversarial red-team review, zero-orphan branch cleanup, and restart-immune guardian daemon.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "派 Codex 开启独立 Worktree 重构当前模块并自动跑测试验收",
+    "让 Codex 对我当前未提交的代码做一次红蓝对抗挑刺审查",
+    "打开 Codex 控制塔并清理所有闲置的 codex/* 临时分支"
+  ]
+}
