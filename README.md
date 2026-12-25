@@ -1,14 +1,43 @@
-# Codex Commander — Antigravity × OpenAI Codex 双脑协同插件
+# Codex Commander — Codex、Antigravity 与 DeepSeek Harness
 
 **中文文档** | [English Documentation](./README_EN.md)
 
-**Codex Commander** 是一款专为 **Google Antigravity** 打造的双脑多智能体协同插件。它将 Antigravity 的**全局上下文规划、多模态前端验证与异步编排能力**，与本地 **OpenAI Codex CLI (`codex`)** 的**深水区代码逻辑实现及红蓝对抗审查能力**无缝结合，并在 Antigravity 右侧边栏（Aux Pane）原生嵌入了一个实时可视化控制塔。
+**Codex Commander** 支持两个方向。安装 Codex 技能后，在 Codex 中可以让 Antigravity（`agy`）和 DeepSeek Harness（`dsh`）独立审查、回答问题或修改代码。原有的 Antigravity 插件仍可派发任务给 Codex。两端使用同一份任务记录。
 
-零第三方 npm 依赖，无需在系统全局额外安装 Node.js（自动复用 Antigravity 内置运行时）。
+## 从 Codex 调用 agy 和 dsh
+
+需要 Node.js 18+、Python 3.9+（Windows 使用 `python`，macOS 和 Linux 使用 `python3`）。在本机安装并登录想用的 CLI 即可。工作树和差异审查需要 Git。无需安装 npm 依赖，也无需先安装 Antigravity 侧边栏。
+
+在仓库根目录运行以下命令，PowerShell 和 Bash 均可使用。
+
+```sh
+node install-codex.mjs
+node skills/codex-commander/scripts/codex-ctl.mjs providers
+```
+
+在新的 Codex 对话中直接说“请 agy 和 dsh 分别审查未提交的改动，核实后汇总结论”，或“让 DeepSeek 在独立工作树修复退款计算并补测试”。也可以用 `$agy-dsh` 显式选择技能。安装目录为 `$CODEX_HOME/skills/agy-dsh`，默认是 `~/.codex/skills/agy-dsh`。再运行安装命令可更新，`node install-codex.mjs --uninstall` 仅卸载此技能。
+
+### 直接调用控制器
+
+```sh
+node skills/codex-commander/scripts/codex-ctl.mjs ask --provider agy --prompt "说明这段逻辑的边界条件"
+node skills/codex-commander/scripts/codex-ctl.mjs review --provider both --cwd . --focus "退款是否重复扣除"
+node skills/codex-commander/scripts/codex-ctl.mjs exec --provider dsh --cwd . --worktree --goal "修复退款计算" --detach
+node skills/codex-commander/scripts/codex-ctl.mjs wait --job <jobId>
+node skills/codex-commander/scripts/codex-ctl.mjs resume --job <jobId> --feedback "请再覆盖全额退款"
+```
+
+- `providers` 只检查程序路径，支持 `AGY_BIN` 和 `DSH_BIN` 覆盖。`ask` 默认选 `auto`，依次查找 agy、dsh。`exec`、`review`、`challenge` 不指定工具时保留原来的 Codex 默认值。
+- `both` 并行问答或审查，分别返回 `results` 和任务 ID。单边失败时保留另一边的结果并返回非零退出码。并行编码时分别运行两次 `exec --worktree`，工作树从已提交的 HEAD 创建。`exec` 省略 `--worktree` 会修改原工作区。
+- dsh 分析时使用 `read-only`。没有 `DEEPSEEK_API_KEY` 时会用单次配置启用本机已保存的凭据插件。agy 分析时使用计划模式，拒绝终端命令和文件写入。控制器会把已跟踪文件的 Git 差异快照（至多 64,000 字符）和未跟踪文件名列表提供给 agy，并标明截断。此模式不等于操作系统只读沙箱。
+- 两端继承各自的网络与登录环境。仅 agy 支持直接指定 `--model` 和 `--effort`，dsh 沿用 headless 设置。`--prompt-file` 可传入 UTF-8 长文本。提示词和结果保存在 `$CODEX_HOME/antigravity-commander/jobs`。委派前确认可将相关内容交给所选服务。
+- `status`、`wait`、`resume` 使用同一 `--job`。恢复时沿用原工具与会话，没有会话 ID 时重新派发原任务。不自动合并。验收后用 `qa-pass` 标记结果，确认后再 `merge` 或 `discard`。
+
+离线测试使用模拟 CLI，不需要模型账号。运行 `node --test tests/cli.test.mjs tests/install.test.mjs` 和 `python tests/test_guardian.py`（macOS/Linux 用 `python3`）。
 
 ---
 
-## 核心特性
+## 从 Antigravity 调用 Codex
 
 - **原生侧边栏双轨控制塔（Aux Pane UI + 独立网页镜像）**
   - 左边在聊天窗与 Antigravity 对话统筹，右边侧边栏（`sidecar://codex-commander/tower/`）实时查看**「主脑任务契约 & 质检轮次」**与**「Codex 实时 `--json` 思考流 / 命令流 / 彩色 `git diff` / 最终报告」**，同时支持在外部浏览器大屏打开。
@@ -45,7 +74,7 @@ flowchart LR
 
 ---
 
-## 前置条件
+## Antigravity 插件前置条件
 
 1. 已安装 **Google Antigravity**（桌面端 v2.22+ 或 `agy` CLI）。
 2. 已安装并登录 **OpenAI Codex CLI**（终端可执行 `codex --version`；支持独立安装的 `codex` 或 macOS `ChatGPT.app` 内置的 `codex-cli`）。
@@ -53,7 +82,7 @@ flowchart LR
 
 ---
 
-## 安装方式
+## Antigravity 插件安装方式
 
 ### 方式一：通过 `agy` CLI 从 GitHub 一键安装（推荐）
 
@@ -96,7 +125,11 @@ cd antigravity-codex-commander
 codex-commander/
 ├── plugin.json                              # Antigravity 插件清单
 ├── assets/logo.svg                          # 插件图标
+├── codex/agy-dsh/                           # 供 Codex 自动发现的技能源文件
+├── install-codex.mjs                        # 安装、更新或卸载 Codex 技能
+├── tests/                                   # CLI、安装器和守护进程离线测试
 ├── lib/
+│   ├── providers.mjs                        # agy、dsh 路径探测与参数适配
 │   ├── core.mjs                             # 状态存储、Git Worktree 合并即焚、模型与代理配置核心库
 │   └── codex-guardian.py                    # PPID=1 独立守护进程（重启免疫 + 异常自愈续跑）
 ├── skills/

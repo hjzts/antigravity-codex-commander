@@ -70,7 +70,7 @@ function renderControlTowerHtml() {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Codex 双脑控制塔</title>
+  <title>Codex Commander 控制塔</title>
   <script src="/preload.js"></script>
   <style>
     :root {
@@ -311,6 +311,7 @@ function renderControlTowerHtml() {
     }
     .panel-header {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
@@ -323,6 +324,7 @@ function renderControlTowerHtml() {
       display: flex;
       align-items: center;
       gap: 6px;
+      overflow-wrap: anywhere;
     }
     .role-tag {
       font-size: 10.5px;
@@ -331,8 +333,12 @@ function renderControlTowerHtml() {
       font-weight: 600;
       letter-spacing: 0.02em;
     }
-    .role-agy { background: rgba(139, 92, 246, 0.16); color: #a78bfa; }
-    .role-codex { background: rgba(16, 185, 129, 0.16); color: #34d399; }
+    .role-host { background: rgba(139, 92, 246, 0.16); color: #a78bfa; }
+    .role-worker { background: rgba(16, 185, 129, 0.16); color: #34d399; }
+    @media (prefers-color-scheme: light) {
+      .role-host { color: #6d28d9; }
+      .role-worker { color: #047857; }
+    }
 
     .kv-list {
       display: flex;
@@ -494,7 +500,7 @@ function renderControlTowerHtml() {
     <header class="topbar">
       <div class="brand">
         <span class="pulse" id="global-pulse"></span>
-        <span>Antigravity × Codex 控制塔</span>
+        <span>Codex Commander 控制塔</span>
         <span class="pill" id="summary-pill">就绪</span>
       </div>
       <div class="top-actions">
@@ -506,9 +512,9 @@ function renderControlTowerHtml() {
 
     <section class="config-bar">
       <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
-        <span style="font-weight:600;">默认模型配置</span>
+        <span style="font-weight:600;">Codex 默认模型</span>
         <span class="pill model-tag" id="default-model-badge">加载中…</span>
-        <span style="font-size:11px;color:var(--muted-foreground,#8b949e);">（聊天未特别指定时自动采用）</span>
+        <span style="font-size:11px;color:var(--muted-foreground,#8b949e);">仅用于派给 Codex 的任务。agy 和 dsh 沿用各自的设置。</span>
       </div>
       <div class="config-controls">
         <label style="font-size:11px;color:var(--muted-foreground,#8b949e);">模型</label>
@@ -533,7 +539,7 @@ function renderControlTowerHtml() {
         </select>
         <input type="text" id="cfg-http-proxy" class="cfg-input mono" style="width:175px;" placeholder="http://127.0.0.1:7897" />
         <input type="text" id="cfg-all-proxy" class="cfg-input mono" style="width:185px;" placeholder="socks5://127.0.0.1:7897" />
-        <button type="button" id="test-proxy-btn">测速连通</button>
+        <button type="button" id="test-proxy-btn">测试 Codex 连接</button>
         <button type="button" class="primary" id="save-proxy-btn">保存代理</button>
       </div>
     </section>
@@ -543,17 +549,17 @@ function renderControlTowerHtml() {
     <div class="jobs-strip" id="jobs-strip" hidden></div>
 
     <div class="empty-state" id="empty-state">
-      <div style="font-weight:600;font-size:13.5px;margin-bottom:4px;color:var(--foreground)">等待第一次双脑协同任务</div>
-      <div>在左侧对话中让 Antigravity 派活给 Codex（例如：“让 Codex 开 Worktree 实现 XXX” 或 “让 Codex 对抗审查当前改动”），此处将实时同步双边进度流与 Diff。</div>
+      <div style="font-weight:600;font-size:13.5px;margin-bottom:4px;color:var(--foreground)">等待协作任务</div>
+      <div>在 Codex 中说“让 agy 审查当前改动”或“请 dsh 解释这个模块”，也可以在 Antigravity 中说“让 Codex 实现这个功能”。这里会显示任务进度、代码差异和最终报告。</div>
     </div>
 
     <main class="dual-grid" id="main-grid" hidden>
-      <!-- Track A: Antigravity Main Brain -->
+      <!-- Track A: dispatcher -->
       <section class="panel">
         <div class="panel-header">
           <div class="panel-title">
-            <span class="role-tag role-agy">主脑侧</span>
-            <span>任务契约 & Git 隔离状态</span>
+            <span class="role-tag role-host" id="host-tag"></span>
+            <span>任务与工作区</span>
           </div>
           <span class="pill" id="job-status-pill"></span>
         </div>
@@ -564,7 +570,7 @@ function renderControlTowerHtml() {
           <button type="button" class="primary" id="merge-btn" hidden>合并回主分支并删临时分支</button>
           <button type="button" class="primary" id="resume-btn" hidden>🛡️ 断点续跑 (Resume)</button>
           <button type="button" class="danger" id="discard-btn" hidden>丢弃改动并清分支</button>
-          <button type="button" class="danger" id="abort-btn" hidden>中止 Codex 进程</button>
+          <button type="button" class="danger" id="abort-btn" hidden>中止任务</button>
         </div>
 
         <div class="kv-list">
@@ -573,7 +579,7 @@ function renderControlTowerHtml() {
             <div class="kv-val" id="c-goal"></div>
           </div>
           <div class="kv-item">
-            <span class="kv-label">允许修改范围 (Scope)</span>
+            <span class="kv-label">任务范围 (Scope)</span>
             <div class="kv-val" id="c-scope"></div>
           </div>
           <div class="kv-item">
@@ -587,16 +593,16 @@ function renderControlTowerHtml() {
         </div>
 
         <div id="qa-wrap" hidden>
-          <div class="kv-label" style="margin-bottom:5px">主脑质检与打回记录 (QA Loop)</div>
+          <div class="kv-label" style="margin-bottom:5px">质检与重试记录</div>
           <div class="qa-list" id="qa-list"></div>
         </div>
       </section>
 
-      <!-- Track B: Codex Worker / Reviewer -->
+      <!-- Track B: worker -->
       <section class="panel">
         <div class="panel-header">
           <div class="panel-title" style="flex-wrap:wrap;">
-            <span class="role-tag role-codex">Codex 侧</span>
+            <span class="role-tag role-worker" id="worker-tag"></span>
             <span id="codex-panel-title">实时执行监控</span>
             <span class="pill model-tag" id="job-model-pill" hidden></span>
           </div>
@@ -661,9 +667,9 @@ function renderControlTowerHtml() {
       }
 
       const STATUS_MAP = {
-        running: { text: 'Codex 运行中', cls: 'info' },
-        retrying: { text: '打回返工中', cls: 'warn' },
-        qa_checking: { text: '主脑质检中', cls: 'warn' },
+        running: { text: '运行中', cls: 'info' },
+        retrying: { text: '重试中', cls: 'warn' },
+        qa_checking: { text: '待质检', cls: 'warn' },
         awaiting_merge: { text: '质检通过 · 待合并', cls: 'ok' },
         completed: { text: '已完成', cls: 'ok' },
         merged: { text: '已合并 · 分支已删', cls: 'ok' },
@@ -673,10 +679,26 @@ function renderControlTowerHtml() {
       };
 
       const MODE_MAP = {
-        exec: '施工',
-        challenge: '对抗挑刺',
-        review: '只读审查'
+        exec: '编码',
+        ask: '问答',
+        challenge: '对抗审查',
+        review: '代码审查'
       };
+
+      const PROVIDERS = {
+        codex: { host: 'Antigravity', worker: 'Codex', cli: 'Codex' },
+        agy: { host: 'Codex', worker: 'Antigravity', cli: 'agy' },
+        dsh: { host: 'Codex', worker: 'DeepSeek Harness', cli: 'dsh' }
+      };
+
+      function providerFor(job) {
+        return PROVIDERS[job.provider] || PROVIDERS.codex;
+      }
+
+      function modelLabel(job) {
+        const model = job.model || providerFor(job).cli + ' 默认模型';
+        return job.reasoningEffort ? model + ' · ' + job.reasoningEffort : model;
+      }
 
       function fmtElapsed(startIso, endIso) {
         if (!startIso) return '';
@@ -751,9 +773,9 @@ function renderControlTowerHtml() {
       }
 
       el('merge-btn').addEventListener('click', () => postJobAction('/api/merge', '已合并回主分支，并自动删除了临时 Worktree 与 codex/* 分支！'));
-      el('resume-btn').addEventListener('click', () => postJobAction('/api/resume', '已拉起独立守护进程从原会话断点继续执行！'));
+      el('resume-btn').addEventListener('click', () => postJobAction('/api/resume', '已重新启动任务。'));
       el('discard-btn').addEventListener('click', () => postJobAction('/api/discard', '已丢弃该改动并彻底删除临时 Worktree 与 codex/* 分支！'));
-      el('abort-btn').addEventListener('click', () => postJobAction('/api/abort', '已中止 Codex 运行进程。'));
+      el('abort-btn').addEventListener('click', () => postJobAction('/api/abort', '已中止任务。'));
 
       const modelSelect = el('cfg-model-select');
       const modelCustom = el('cfg-model-custom');
@@ -783,7 +805,7 @@ function renderControlTowerHtml() {
 
       function syncSettingsControls(settings, availableModels) {
         if (!settings) return;
-        defaultModelBadge.textContent = (settings.defaultModel || '') + ' · ' + (settings.defaultEffort || '');
+        defaultModelBadge.textContent = modelLabel({ model: settings.defaultModel, reasoningEffort: settings.defaultEffort });
         if (Array.isArray(availableModels) && availableModels.length) {
           catalogModels = availableModels;
         }
@@ -854,7 +876,7 @@ function renderControlTowerHtml() {
           configDirty = false;
           lastSyncedDefaultsKey = '';
           syncSettingsControls(data.settings, catalogModels);
-          showToast('已更新默认配置为：' + data.settings.defaultModel + ' · ' + data.settings.defaultEffort);
+          showToast('已更新 Codex 默认模型为 ' + data.settings.defaultModel + ' · ' + data.settings.defaultEffort);
         } catch (err) {
           showToast(err.message, true);
         } finally {
@@ -953,7 +975,7 @@ function renderControlTowerHtml() {
           showToast('测速请求失败：' + err.message, true);
         } finally {
           testProxyBtn.disabled = false;
-          testProxyBtn.textContent = '测速连通';
+          testProxyBtn.textContent = '测试 Codex 连接';
         }
       });
 
@@ -961,7 +983,7 @@ function renderControlTowerHtml() {
         const box = el('tab-diff');
         box.textContent = '';
         if (!diffText || !diffText.trim()) {
-          box.textContent = '暂无代码变更（只读审查模式或尚未产生文件写入）。';
+          box.textContent = '暂无代码变更。';
           return;
         }
         const frag = document.createDocumentFragment();
@@ -982,6 +1004,10 @@ function renderControlTowerHtml() {
         const meta = detail.meta;
         if (!meta) return;
 
+        const provider = providerFor(meta);
+        el('host-tag').textContent = provider.host + ' 派发';
+        el('worker-tag').textContent = provider.worker + ' 执行';
+        const isRunning = meta.status === 'running' || meta.status === 'retrying';
         const st = STATUS_MAP[meta.status] || { text: meta.status, cls: '' };
         const statusPill = el('job-status-pill');
         statusPill.className = 'pill ' + st.cls;
@@ -1002,8 +1028,10 @@ function renderControlTowerHtml() {
             ? '✓ 临时分支与外部 Worktree 目录均已自动销毁（零残留）'
             : '● 隔离工作树活跃中（主工作区零污染）';
           gitBox.append(line1, line2, line3);
+        } else if (meta.provider === 'agy' && meta.mode !== 'exec') {
+          gitBox.textContent = 'Antigravity 计划模式（plan），未强制只读。';
         } else if (meta.isolation === 'read-only') {
-          gitBox.textContent = '只读沙盒模式（-s read-only）：严禁修改工作区任何文件';
+          gitBox.textContent = provider.worker + ' 只读模式（read-only）';
         } else {
           gitBox.textContent = '当前分支原地快速执行（' + (meta.baseBranch || 'workspace') + '）';
         }
@@ -1011,23 +1039,24 @@ function renderControlTowerHtml() {
           const dLine = document.createElement('div');
           dLine.style.marginTop = '3px';
           dLine.style.fontSize = '11px';
-          const runningNow = meta.status === 'running' || meta.status === 'retrying';
-          dLine.style.color = runningNow ? '#10b981' : 'var(--muted-foreground, #8b949e)';
-          dLine.textContent = runningNow
-            ? ('🛡️ 独立守护进程托管中 (Guardian PID ' + (meta.guardianPid || 'active') + ' · 重启 Antigravity 不会中断)')
-            : '🛡️ 独立守护进程模式 (脱离客户端生命周期)';
+          dLine.style.color = isRunning ? '#10b981' : 'var(--muted-foreground, #8b949e)';
+          dLine.textContent = isRunning
+            ? ('守护进程托管中' + (meta.guardianPid ? ' · PID ' + meta.guardianPid : ''))
+            : '已由独立守护进程执行';
           gitBox.appendChild(dLine);
         }
 
         // Control Buttons
-        const isRunning = meta.status === 'running' || meta.status === 'retrying';
-        const canMerge = !isRunning && meta.isolation === 'worktree' && ['awaiting_merge', 'qa_checking', 'completed'].includes(meta.status);
-        const canResume = !isRunning && ['failed', 'aborted'].includes(meta.status) && Boolean(meta.sessionId || meta.mode === 'exec');
+        const canMerge = !isRunning && meta.isolation === 'worktree' && ['awaiting_merge', 'completed'].includes(meta.status);
+        const canResume = ['failed', 'aborted'].includes(meta.status) &&
+          (meta.sessionId || meta.mode === 'exec' || provider !== PROVIDERS.codex);
         const canDiscard = !isRunning && meta.isolation === 'worktree' && !meta.branchCleaned && !['merged', 'discarded'].includes(meta.status);
 
         el('abort-btn').hidden = !isRunning;
+        el('abort-btn').textContent = '中止 ' + provider.cli + ' 任务';
         el('merge-btn').hidden = !canMerge;
         el('resume-btn').hidden = !canResume;
+        el('resume-btn').textContent = meta.sessionId ? '继续原会话' : '重新派发任务';
         el('discard-btn').hidden = !canDiscard;
         el('control-bar').hidden = !(isRunning || canMerge || canResume || canDiscard);
 
@@ -1055,18 +1084,14 @@ function renderControlTowerHtml() {
         // Stream Events & Model Badge
         el('codex-panel-title').textContent = (MODE_MAP[meta.mode] || meta.mode) + ' · ' + (meta.title || meta.id);
         const jobModelPill = el('job-model-pill');
-        if (meta.model) {
-          jobModelPill.hidden = false;
-          jobModelPill.textContent = meta.model + ' · ' + (meta.reasoningEffort || 'default') + (meta.isCustomOverride ? ' (单次指定)' : '');
-        } else {
-          jobModelPill.hidden = true;
-        }
+        jobModelPill.hidden = false;
+        jobModelPill.textContent = modelLabel(meta) + (meta.isCustomOverride ? ' (单次指定)' : '');
         const streamBox = el('tab-stream');
         const wasNearBottom = streamBox.scrollHeight - streamBox.scrollTop - streamBox.clientHeight < 60;
         streamBox.textContent = '';
         const events = detail.events || [];
         if (!events.length) {
-          streamBox.textContent = '正在等待 Codex 输出事件流…';
+          streamBox.textContent = isRunning ? '正在等待 ' + provider.worker + ' 输出…' : '暂无事件记录。';
         } else {
           const frag = document.createDocumentFragment();
           for (const ev of events) {
@@ -1163,7 +1188,9 @@ function renderControlTowerHtml() {
             const top = document.createElement('div');
             top.className = 'job-chip-top';
             const modeSpan = document.createElement('span');
-            modeSpan.textContent = (MODE_MAP[j.mode] || j.mode) + (j.isolation === 'worktree' ? ' · WT' : '');
+            const provider = providerFor(j);
+            modeSpan.textContent = provider.host + ' → ' + provider.cli + ' · ' +
+              (MODE_MAP[j.mode] || j.mode) + (j.isolation === 'worktree' ? ' · WT' : '');
             const timeSpan = document.createElement('span');
             timeSpan.className = 'mono';
             timeSpan.textContent = fmtElapsed(j.startedAt, j.finishedAt);
@@ -1183,7 +1210,7 @@ function renderControlTowerHtml() {
             modelDiv.className = 'mono';
             modelDiv.style.fontSize = '10px';
             modelDiv.style.color = '#a78bfa';
-            modelDiv.textContent = (j.model || '') + (j.reasoningEffort ? (' · ' + j.reasoningEffort) : '');
+            modelDiv.textContent = modelLabel(j);
 
             chip.append(top, titleDiv, modelDiv, subDiv);
             chip.addEventListener('click', () => {

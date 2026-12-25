@@ -1,14 +1,39 @@
-# Codex Commander — Antigravity × OpenAI Codex Dual-Brain Plugin
+# Codex Commander — Codex, Antigravity and DeepSeek Harness
 
 [中文文档](./README.md) | **English Documentation**
 
 **Codex Commander** is a native multi-agent orchestration plugin for **Google Antigravity**. It pairs Antigravity's **global codebase planning, browser UI verification, and async workflow management** with your local **OpenAI Codex CLI (`codex`)** as an **isolated execution worker and adversarial red-team reviewer**—complete with a live **Control Tower UI** embedded directly inside Antigravity's right-hand Auxiliary Side Pane.
 
-Zero third-party npm dependencies. Automatically reuses Antigravity's bundled Node runtime if system Node.js is not installed.
+## Delegate from Codex to Antigravity or DeepSeek Harness
+
+From a checkout of this repository, use Node.js 18+, Python 3.9+ (`python` on Windows or `python3` on macOS/Linux), and at least one signed-in CLI. Git is required for worktrees and Git diffs. No npm packages are needed.
+
+```sh
+node install-codex.mjs
+node skills/codex-commander/scripts/codex-ctl.mjs providers
+```
+
+In a fresh Codex chat, try “Ask agy and dsh to independently review my uncommitted changes” or “Have DeepSeek implement this fix in a separate worktree.” You can also invoke `$agy-dsh` explicitly. The installer copies a self-contained skill into `$CODEX_HOME/skills/agy-dsh` (default `~/.codex/skills/agy-dsh`). Rerun it to update. To remove only that skill run `node install-codex.mjs --uninstall`.
+
+```sh
+node skills/codex-commander/scripts/codex-ctl.mjs ask --provider agy --prompt "Explain the boundary cases"
+node skills/codex-commander/scripts/codex-ctl.mjs review --provider both --cwd . --focus "refund handling"
+node skills/codex-commander/scripts/codex-ctl.mjs exec --provider dsh --worktree --goal "Fix the refund calculation" --detach
+node skills/codex-commander/scripts/codex-ctl.mjs wait --job <jobId>
+node skills/codex-commander/scripts/codex-ctl.mjs resume --job <jobId> --feedback "Cover full refunds too"
+```
+
+- `providers` checks paths only. Override them with `AGY_BIN` and `DSH_BIN`. `ask` defaults to `auto`, choosing agy then dsh by availability. Existing `exec`, `review` and `challenge` commands still default to Codex.
+- `both` runs independent questions or reviews concurrently. Its `results` array preserves each job ID and any successful result even when another provider fails. Use distinct `exec --worktree` calls for parallel edits. Worktrees start at committed HEAD. Without `--worktree`, edits happen in place.
+- For analysis, dsh uses read-only mode. When `DEEPSEEK_API_KEY` is absent a per-job patch enables saved credentials. agy uses plan mode with terminal and file-write denials. Its review prompt includes a bounded Git diff (64,000 characters) and untracked filenames. This is an application policy, not an OS sandbox.
+- Each CLI inherits its own network and authentication environment. agy accepts `--model` and `--effort`. dsh uses its headless configuration. Use `--prompt-file` for UTF-8 input. Only delegate material suitable for the chosen services. Prompts and results persist in `$CODEX_HOME/antigravity-commander/jobs`.
+- Reuse the job ID with `status`, `wait` and `resume`. Follow-ups retain the original worker and session, replaying the original task if no session ID was captured. Verify edits before `qa-pass`, then explicitly choose `merge` or `discard`.
+
+Run offline tests with `node --test tests/cli.test.mjs tests/install.test.mjs` and `python tests/test_guardian.py` (`python3` on macOS/Linux).
 
 ---
 
-## Key Features
+## Delegate from Antigravity to Codex
 
 - **Native Aux Pane Control Tower UI (+ Standalone Browser Mirror)**
   - Chat and plan with Antigravity on the left while monitoring **Main-Brain Task Contracts & QA Rounds** alongside **Codex's real-time `--json` reasoning thoughts, executed commands, syntax-colored `git diff`, and final reports** in the right-hand side pane (`sidecar://codex-commander/tower/`).
@@ -35,7 +60,7 @@ Zero third-party npm dependencies. Automatically reuses Antigravity's bundled No
 
 ---
 
-## Installation
+## Antigravity plugin installation
 
 ### Option 1: One-Command Install via `agy` CLI (Recommended)
 
