@@ -2,22 +2,24 @@
 """
 OS-independent detached Guardian Daemon for Codex Commander.
 
-Performs a UNIX double-fork + setsid() so macOS launchd (PID 1) adopts this
-guardian directly. Holds zero pipes or FDs connected to Antigravity or its
-Sidecars, making running Codex tasks 100% immune to Antigravity restarts,
-quits, crashes, or client updates.
+Unix uses a double-fork and setsid(). On Windows the Node launcher detaches
+this process. Workers communicate with their guardian over private pipes.
 """
 
 import argparse
 import datetime
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import threading
 import time
 from typing import Any, Dict, Optional
+
+PROVIDERS = {"agy": "Antigravity", "dsh": "DeepSeek Harness", "codex": "Codex"}
+META_LOCK = threading.Lock()
 
 
 def now_iso() -> str:
@@ -45,13 +47,16 @@ def atomic_write_json(path: str, data: Dict[str, Any]) -> None:
 
 def update_meta(job_dir: str, patch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     meta_path = os.path.join(job_dir, "meta.json")
-    cur = atomic_read_json(meta_path)
-    if cur is None:
-        return None
-    cur.update(patch)
-    cur["updatedAt"] = now_iso()
-    atomic_write_json(meta_path, cur)
-    return cur
+    with META_LOCK:
+        cur = atomic_read_json(meta_path)
+        if cur is None or (cur.get("status") in ("aborted", "discarded") and patch.get("status")):
+            return cur
+        if "heartbeatAt" in patch and cur.get("status") not in ("running", "retrying"):
+            return cur
+        cur.update(patch)
+        cur["updatedAt"] = now_iso()
+        atomic_write_json(meta_path, cur)
+        return cur
 
 
 def append_event(job_dir: str, event: Dict[str, Any]) -> None:
@@ -157,6 +162,72 @@ def normalize_codex_json_event(obj: Any) -> Optional[Dict[str, Any]]:
     return None
 
 
+def brief_error(value: Any) -> str:
+    if isinstance(value, dict):
+        value = value.get("message") or value.get("code") or ""
+    return re.sub(r"(?i)(?:bearer\s+|sk-|ya29\.)[\w.-]+", "[redacted]", str(value or "").strip())[:1000]
+
+
+def normalize_worker_event(provider: str, obj: Any) -> Optional[Dict[str, Any]]:
+    """Consume only public progress and final fields. Ignore thinking and tool payloads."""
+    if not isinstance(obj, dict):
+        return None
+    label = PROVIDERS[provider]
+    if provider == "agy":
+        kind = obj.get("event")
+        if kind == "step_update":
+            step = obj.get("step_update")
+            if isinstance(step, dict) and step.get("step_type") == "tool":
+                done = step.get("state") == "DONE"
+                return {"kind": "command_done" if done else "command",
+                        "label": label, "text": str(step.get("tool_name") or "tool")[:100]}
+            return None
+        data = obj.get("result") if kind == "result" else obj
+        if not isinstance(data, dict):
+            return None
+        sid = data.get("conversation_id")
+        if kind == "result":
+            status = data.get("status")
+            if status != "SUCCESS":
+                return {"kind": "error", "label": label,
+                        "text": brief_error(data.get("error") or status or "Missing status")}
+            return {"kind": "message", "label": label, "text": data.get("response"), "sessionId": sid}
+        if kind != "init":
+            return None
+    else:
+        kind = obj.get("type")
+        sid = obj.get("sessionId")
+        if kind == "final":
+            reason = obj.get("reason")
+            if not isinstance(reason, dict) or reason.get("kind") != "completed":
+                problem = (reason.get("error") or reason.get("kind")) if isinstance(reason, dict) else reason
+                return {"kind": "error", "label": label, "text": brief_error(problem or "Missing final reason")}
+            return {"kind": "message", "label": label, "text": obj.get("text"), "sessionId": sid}
+        if kind == "error":
+            return {"kind": "error", "label": label, "text": brief_error(obj.get("error") or obj.get("message"))}
+        if kind == "status" and obj.get("phase") == "step_start":
+            return {"kind": "system", "label": label, "text": f"执行步骤 {obj.get('step', '')}"}
+        if kind != "session":
+            return None
+    if isinstance(sid, str) and sid:
+        return {"kind": "session", "label": label, "sessionId": sid, "text": sid}
+    return None
+
+
+def batch_command(binary: str, args: list, provider: str) -> str:
+    """Windows implicitly invokes cmd for .cmd/.bat. Quote every token, never the prompt."""
+    parts = []
+    for arg in [binary, *args]:
+        if provider == "codex" and re.fullmatch(r'[a-z_]+="[a-z0-9_-]+"', arg):
+            # Preserve Codex's TOML string quotes through the batch launcher.
+            arg = arg.replace('"', '\\"')
+        elif re.search(r'["%\r\n\x00]', arg):
+            raise ValueError("Unsupported character in Windows batch argument")
+        parts.append(f'"{arg}"')
+    cmd = os.path.join(os.environ["SystemRoot"], "System32", "cmd.exe")
+    return f'"{cmd}" /d /v:off /s /c "{" ".join(parts)}"'
+
+
 def daemonize(guardian_log: str) -> None:
     """Classic UNIX double-fork so launchd/systemd (PID 1) adopts the guardian."""
     if not hasattr(os, "fork"):
@@ -193,21 +264,27 @@ def run_once(
     raw_log_file: str,
     state_holder: Dict[str, Any],
 ) -> Dict[str, Any]:
+    provider = state_holder.get("provider", "codex")
+    legacy = provider == "codex"
+    if provider == "agy":
+        prompt_text = json.dumps({"event": "user", "message": {"content": prompt_text}}, ensure_ascii=False) + "\n"
+    command = [codex_bin, *args]
     popen_kwargs: Dict[str, Any] = {}
-    if os.name == "nt":
-        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-    else:
-        popen_kwargs["start_new_session"] = True
-
-    proc = subprocess.Popen(
-        [codex_bin, *args],
-        cwd=cwd,
-        env=child_env,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        **popen_kwargs,
-    )
+    try:
+        if os.name == "nt":
+            if codex_bin.lower().endswith((".cmd", ".bat")):
+                command = batch_command(codex_bin, args, provider)
+            # DETACHED_PROCESS can leave cmd.exe waiting for a console instead of forwarding stdin.
+            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        else:
+            popen_kwargs["start_new_session"] = True
+        proc = subprocess.Popen(
+            command, cwd=cwd, env=child_env,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            **popen_kwargs,
+        )
+    except (OSError, ValueError) as exc:
+        return {"code": 1, "final_output": "", "stderr": f"{provider}: {brief_error(exc)}"}
     state_holder["child_proc"] = proc
     update_meta(
         job_dir,
@@ -239,6 +316,15 @@ def run_once(
         try:
             for raw_line in iter(proc.stderr.readline, b""):
                 s = raw_line.decode("utf-8", errors="replace")
+                if not legacy:
+                    if "reasoning:" in s.lower():
+                        # The rest of the diagnostic stream can contain unlabelled thought text.
+                        for _ in proc.stderr:
+                            pass
+                        return
+                    if len(stderr_chunks) < 5:
+                        stderr_chunks.append(brief_error(s))
+                    continue
                 stderr_chunks.append(s)
                 with open(raw_log_file, "a", encoding="utf-8") as rf:
                     rf.write("[stderr] " + s)
@@ -249,32 +335,46 @@ def run_once(
     err_thread.start()
 
     last_agent_message = ""
+    worker_error = ""
     if proc.stdout:
         for raw_line in iter(proc.stdout.readline, b""):
             line = raw_line.decode("utf-8", errors="replace")
-            with open(raw_log_file, "a", encoding="utf-8") as rf:
-                rf.write(line)
+            if legacy:
+                with open(raw_log_file, "a", encoding="utf-8") as rf:
+                    rf.write(line)
             trimmed = line.strip()
             if not trimmed:
                 continue
             if trimmed.startswith("{"):
                 try:
                     parsed = json.loads(trimmed)
-                    ev = normalize_codex_json_event(parsed)
-                    if ev:
-                        if ev.get("kind") == "session" and ev.get("sessionId"):
-                            state_holder["session_id"] = ev["sessionId"]
-                            update_meta(job_dir, {"sessionId": ev["sessionId"]})
-                        if ev.get("kind") == "message" and ev.get("text"):
-                            last_agent_message = ev["text"]
-                        append_event(job_dir, ev)
+                except ValueError:
                     continue
-                except Exception:
-                    pass
-            append_event(job_dir, {"kind": "log", "label": "输出", "text": trimmed[:1000]})
+                ev = normalize_codex_json_event(parsed) if legacy else normalize_worker_event(provider, parsed)
+                if ev:
+                    sid = ev.get("sessionId")
+                    if isinstance(sid, str) and sid and sid != state_holder["session_id"]:
+                        state_holder["session_id"] = sid
+                        update_meta(job_dir, {"sessionId": sid})
+                    if ev["kind"] == "message":
+                        last_agent_message = ev["text"] if isinstance(ev["text"], str) else ""
+                        ev["text"] = last_agent_message[:2000]
+                    if not legacy and ev["kind"] == "error":
+                        worker_error = ev["text"] or "Worker reported an error"
+                    append_event(job_dir, ev)
+            elif legacy:
+                append_event(job_dir, {"kind": "log", "label": "输出", "text": trimmed[:1000]})
 
     proc.wait()
     err_thread.join(timeout=2.0)
+
+    if not legacy:
+        if proc.returncode or worker_error or not last_agent_message.strip():
+            error = worker_error or " ".join(stderr_chunks) or f"{provider} 未返回有效的最终结果"
+            return {"code": proc.returncode or 1, "final_output": "", "stderr": error}
+        with open(result_file, "w", encoding="utf-8", newline="") as f:
+            f.write(last_agent_message)
+        return {"code": 0, "final_output": last_agent_message, "stderr": ""}
 
     final_output = ""
     if result_file and os.path.exists(result_file):
@@ -311,19 +411,31 @@ def main() -> None:
     guardian_log = os.path.join(job_dir, "guardian.log")
     raw_log_file = os.path.join(job_dir, "raw.log")
 
-    spec = atomic_read_json(spec_path)
-    if not spec:
-        sys.exit(1)
-
     if not opts.foreground:
         daemonize(guardian_log)
 
+    try:
+        spec = atomic_read_json(spec_path)
+        if not spec or spec.get("provider", "codex") not in PROVIDERS:
+            raise ValueError("Invalid run-spec.json or provider")
+        run_job(job_dir, spec, prompt_path, raw_log_file)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        error = brief_error(exc)
+        update_meta(job_dir, {"status": "failed", "pid": None, "guardianPid": None,
+                              "exitCode": 1, "finishedAt": now_iso(), "error": error})
+        append_event(job_dir, {"kind": "error", "label": "任务失败", "text": error})
+
+
+def run_job(job_dir: str, spec: dict, prompt_path: str, raw_log_file: str) -> None:
     prompt_text = ""
     if os.path.exists(prompt_path):
         with open(prompt_path, "r", encoding="utf-8") as f:
             prompt_text = f.read()
 
+    provider = spec.get("provider", "codex")
+    label = PROVIDERS[provider]
     state_holder: Dict[str, Any] = {
+        "provider": provider,
         "child_proc": None,
         "stopped_by_signal": False,
         "session_id": spec.get("sessionId") or "",
@@ -370,14 +482,18 @@ def main() -> None:
     result_file = spec["resultFile"]
     mode = spec.get("mode", "exec")
     use_worktree = bool(spec.get("useWorktree", False))
-    auto_heal = bool(spec.get("autoHeal", True))
+    auto_heal = provider == "codex" and bool(spec.get("autoHeal", True))
+    # Resume is a new run. Never let a stale answer masquerade as success.
+    if os.path.isfile(result_file):
+        os.remove(result_file)
+    update_meta(job_dir, {"exitCode": None, "error": ""})
 
     append_event(
         job_dir,
         {
             "kind": "system",
             "label": "🛡️ 独立守护进程已接管",
-            "text": f"守护进程 PID={os.getpid()} (PPID={os.getppid()}) 已脱离 Antigravity 独立运行，重启客户端不会中断任务。",
+            "text": f"守护进程 PID={os.getpid()} 正在运行 {label}。",
         },
     )
 
@@ -420,7 +536,6 @@ def main() -> None:
                 'approval_policy="never"',
                 "resume",
                 "--json",
-                "--trust",
             ]
             if spec.get("model"):
                 heal_args.extend(["-m", str(spec["model"])])
@@ -464,6 +579,7 @@ def main() -> None:
             "pid": None,
             "guardianPid": None,
             "exitCode": code,
+            "error": brief_error(res["stderr"] or f"{label} 退出异常 ({code})") if code else "",
             "finishedAt": finished_at,
         },
     )
@@ -473,11 +589,11 @@ def main() -> None:
             job_dir,
             {
                 "kind": "system" if code == 0 else "error",
-                "label": f"Codex 第 {round_num} 轮施工完成" if code == 0 else f"Codex 退出异常 ({code})",
+                "label": f"{label} 第 {round_num} 轮施工完成" if code == 0 else f"{label} 退出异常 ({code})",
                 "text": (
-                    "守护进程已完成落盘，等待主脑执行质检（若此前重启过 Antigravity，现在可直接验收）…"
+                    "结果已保存，等待主控执行质检。"
                     if code == 0
-                    else (res["stderr"] or "请检查 raw.log 日志")
+                    else brief_error(res["stderr"] or "请检查日志")
                 ),
             },
         )
@@ -486,11 +602,11 @@ def main() -> None:
             job_dir,
             {
                 "kind": "system" if code == 0 else "error",
-                "label": "审查报告已生成" if code == 0 else f"审查退出异常 ({code})",
+                "label": f"{label} 报告已生成" if code == 0 else f"{label} 退出异常 ({code})",
                 "text": (
-                    "已生成完整只读报告（可在「最终报告」标签页查看全文）。"
+                    "结果已保存，可在「最终报告」标签页查看全文。"
                     if code == 0
-                    else (res["stderr"] or "请检查 raw.log 日志")
+                    else brief_error(res["stderr"] or "请检查日志")
                 ),
             },
         )
